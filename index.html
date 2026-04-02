@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Image Framer</title>
+    <!-- HEIC/HEIF変換用ライブラリ -->
+    <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"></script>
+    <!-- Exif情報取得用ライブラリ -->
+    <script src="https://cdn.jsdelivr.net/npm/exifr/dist/full.umd.js"></script>
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Bitcount+Prop+Single:wght@100..900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:opsz,wght@6..144,1..1000&family=Quicksand:wght@300..700&display=swap" rel="stylesheet">
+
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background-color: #121212; color: #fff; padding: 20px; margin: 0; }
+        .container { max-width: 1000px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 20px; }
+        .controls { flex: 1; min-width: 300px; background: #1e1e1e; padding: 20px; border-radius: 12px; }
+        .preview { flex: 2; min-width: 300px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #1e1e1e; padding: 20px; border-radius: 12px; position: relative; }
+        canvas { max-width: 100%; height: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        .form-group { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; font-size: 0.9em; color: #aaa; }
+        input[type="file"], input[type="text"], select, input[type="range"] { width: 100%; padding: 10px; background: #2a2a2a; border: 1px solid #444; color: #fff; border-radius: 6px; box-sizing: border-box; }
+        input[type="range"] { padding: 0; height: 4px; border: none; outline: none; -webkit-appearance: none; background: #444; border-radius: 2px; margin-top: 10px; margin-bottom: 5px; cursor: pointer; }
+        input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #007aff; cursor: pointer; }
+        .slider-value { text-align: right; display: block; font-size: 0.8em; color: #888; }
+        button { width: 100%; padding: 12px; background: #007aff; color: white; border: none; border-radius: 6px; font-size: 1em; cursor: pointer; margin-top: 10px; }
+        button:hover { background: #005bb5; }
+        
+        /* ドロップオーバーレイ */
+        .drop-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); z-index: 1000; justify-content: center; align-items: center; color: white; font-size: 2em; pointer-events: none; border: 4px dashed #007aff; box-sizing: border-box; }
+        body.drag-over .drop-overlay { display: flex; }
+        .loading-overlay { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); border-radius: 12px; justify-content: center; align-items: center; font-size: 1.2em; z-index: 10; }
+
+        /* セレクトボックスの選択肢にフォントを適用するためのスタイル（任意） */
+        option[value="'Bitcount Prop Single'"] { font-family: 'Bitcount Prop Single', sans-serif; }
+        option[value="'Quicksand'"] { font-family: 'Quicksand', sans-serif; }
+        option[value="'Google Sans Flex'"] { font-family: 'Google Sans Flex', sans-serif; }
+    </style>
+</head>
+<body>
+
+<div class="drop-overlay">画像をドロップして読み込む</div>
+
+<div class="container">
+    <div class="controls">
+        <h2>Settings</h2>
+        <div class="form-group">
+            <label>1. 画像を選択 (D&D対応)</label>
+            <input type="file" id="imageInput" accept="image/*,.heic,.heif">
+        </div>
+        <div class="form-group">
+            <label>2. 余白サイズ</label>
+            <input type="range" id="padSlider" min="0" max="20" value="6">
+            <span class="slider-value" id="padValueDisplay">6%</span>
+        </div>
+        <div class="form-group">
+            <label>3. 背景スタイル</label>
+            <select id="bgStyle">
+                <option value="blur">ブラー背景（ぼかし）</option>
+                <option value="dominant">抽出カラー（平均色）</option>
+                <option value="white">ホワイト</option>
+                <option value="black">ブラック</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label>4. フォント</label>
+            <select id="fontFamily">
+                <option value="-apple-system, BlinkMacSystemFont, sans-serif">システムデフォルト</option>
+                <option value="'Bitcount Prop Single'">Bitcount Prop Single</option>
+                <option value="'Quicksand'">Quicksand</option>
+                <option value="'Google Sans Flex'">Google Sans Flex</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label>5. クレジット表記</label>
+            <select id="creditStyle">
+                <option value="minimal">ミニマル (名前のみ)</option>
+                <option value="exif">Exifデザイン (機材情報)</option>
+                <option value="none">なし</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label>名前</label>
+            <input type="text" id="authorName" value="Your Name">
+        </div>
+        <div class="form-group" id="exifGroup">
+            <label>Exif情報 (カメラ / レンズ / 設定)</label>
+            <input type="text" id="exifData" value="" placeholder="画像を選択すると自動入力されます">
+        </div>
+        <button id="downloadBtn">画像を保存 (JPEG)</button>
+    </div>
+
+    <div class="preview" id="previewArea">
+        <div class="loading-overlay" id="loadingOverlay">変換中...</div>
+        <canvas id="outputCanvas"></canvas>
+    </div>
+</div>
+
+<script>
+    const imageInput = document.getElementById('imageInput');
+    const bgStyle = document.getElementById('bgStyle');
+    const creditStyle = document.getElementById('creditStyle');
+    const authorName = document.getElementById('authorName');
+    const exifData = document.getElementById('exifData');
+    const padSlider = document.getElementById('padSlider');
+    const padValueDisplay = document.getElementById('padValueDisplay');
+    const fontFamily = document.getElementById('fontFamily');
+    const canvas = document.getElementById('outputCanvas');
+    const ctx = canvas.getContext('2d');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const loadingOverlay = document.getElementById('loadingOverlay');
+
+    let currentImg = null;
+
+    // Webフォントが読み込まれたら再描画する
+    document.fonts.ready.then(() => {
+        if (currentImg) renderCanvas();
+    });
+
+    // イベントリスナー
+    const inputs = [bgStyle, creditStyle, authorName, exifData, fontFamily];
+    inputs.forEach(input => input.addEventListener('change', renderCanvas));
+    inputs.forEach(input => input.addEventListener('input', renderCanvas));
+
+    padSlider.addEventListener('input', (e) => {
+        padValueDisplay.textContent = `${e.target.value}%`;
+        renderCanvas();
+    });
+
+    fontFamily.addEventListener('change', (e) => {
+        // フォント変更時にセレクトボックス自体のフォントも変更する
+        e.target.style.fontFamily = e.target.value;
+    });
+
+    // ファイル処理（HEIF対応）
+    async function processFile(file) {
+        if (!file) return;
+
+        // Exif情報の抽出 (HEIC変換前に元のファイルから抽出)
+        try {
+            const exif = await exifr.parse(file);
+            if (exif) {
+                const model = exif.Model || '';
+                const lens = exif.LensModel || '';
+                const focalLength = exif.FocalLength ? `${exif.FocalLength}mm` : '';
+                const fNumber = exif.FNumber ? `f/${exif.FNumber}` : '';
+                
+                let exposureTime = '';
+                if (exif.ExposureTime) {
+                    if (exif.ExposureTime < 1) {
+                        exposureTime = `1/${Math.round(1/exif.ExposureTime)}s`;
+                    } else {
+                        exposureTime = `${exif.ExposureTime}s`;
+                    }
+                }
+                
+                const iso = exif.ISO ? `ISO${exif.ISO}` : '';
+
+                const parts = [];
+                if (model) parts.push(model);
+                if (lens) parts.push(lens);
+                
+                // コンデジなどでレンズ情報がない場合はモデル名のみで構成し、その後に設定を連結
+                const settings = [focalLength, fNumber, exposureTime, iso].filter(Boolean).join(' ');
+                if (settings) parts.push(settings);
+
+                exifData.value = parts.join(' / ');
+            } else {
+                exifData.value = ''; // Exifがない場合
+            }
+        } catch (err) {
+            console.error("Exif extraction error:", err);
+            exifData.value = '';
+        }
+
+        // 拡張子またはMIMEタイプでHEIF/HEICを判定
+        const isHeic = file.type === 'image/heic' || file.type === 'image/heif' || 
+                       file.name.toLowerCase().endsWith('.heic') || file.name.toLowerCase().endsWith('.heif');
+
+        if (isHeic) {
+            loadingOverlay.style.display = 'flex';
+            try {
+                // heic2anyでJPEGまたはPNGのBlobに変換
+                const convertedBlob = await heic2any({ blob: file, toType: "image/jpeg" });
+                file = Array.isArray(convertedBlob) ? convertedBlob[0] : convertedBlob;
+            } catch (err) {
+                console.error("HEIC conversion error:", err);
+                alert("HEIC画像の変換に失敗しました。");
+                loadingOverlay.style.display = 'none';
+                return;
+            }
+            loadingOverlay.style.display = 'none';
+        }
+
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            const img = new Image();
+            img.onload = () => { currentImg = img; renderCanvas(); };
+            img.src = event.target.result;
+        };
+        reader.readAsDataURL(file);
+    }
+
+    imageInput.addEventListener('change', (e) => {
+        processFile(e.target.files[0]);
+    });
+
+    // ドラッグ＆ドロップ対応
+    const body = document.body;
+    body.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        body.classList.add('drag-over');
+    });
+    body.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        // 画面外に出たときだけクラスを外すための簡易判定
+        if (!e.relatedTarget || e.relatedTarget.nodeName === "HTML") {
+            body.classList.remove('drag-over');
+        }
+    });
+    body.addEventListener('drop', (e) => {
+        e.preventDefault();
+        body.classList.remove('drag-over');
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            processFile(e.dataTransfer.files[0]);
+        }
+    });
+
+    function getAverageColor(img) {
+        const tempCanvas = document.createElement('canvas');
+        const tempCtx = tempCanvas.getContext('2d');
+        tempCanvas.width = 50; tempCanvas.height = 50; // 縮小して計算コストを下げる
+        tempCtx.drawImage(img, 0, 0, 50, 50);
+        const data = tempCtx.getImageData(0, 0, 50, 50).data;
+        let r = 0, g = 0, b = 0;
+        for (let i = 0; i < data.length; i += 4) {
+            r += data[i]; g += data[i+1]; b += data[i+2];
+        }
+        const count = data.length / 4;
+        return `rgb(${~~(r/count)}, ${~~(g/count)}, ${~~(b/count)})`;
+    }
+
+    function renderCanvas() {
+        if (!currentImg) return;
+
+        const targetWidth = 1080; // Instagramの基本幅
+        // スライダーから取得した割合(%)を元に余白を計算
+        const padRatio = parseInt(padSlider.value, 10) / 100;
+        const pad = Math.round(targetWidth * padRatio);
+
+        let imgDrawWidth, imgDrawHeight, outWidth, outHeight;
+
+        // まず左右の余白を基準にサイズを仮決定
+        imgDrawWidth = targetWidth - (pad * 2);
+        imgDrawHeight = imgDrawWidth * (currentImg.height / currentImg.width);
+        outWidth = targetWidth;
+        outHeight = imgDrawHeight + (pad * 2);
+
+        // Instagramの規定アスペクト比 (1.91:1 ~ 3:4) に基づく高さ制限 (566px ~ 1440px)
+        if (outHeight > 1440) {
+            outHeight = 1440;
+            imgDrawHeight = outHeight - (pad * 2);
+            imgDrawWidth = imgDrawHeight * (currentImg.width / currentImg.height);
+        } else if (outHeight < 566) {
+            outHeight = 566;
+        }
+
+        // ピクセル値を整数に丸める
+        outWidth = Math.round(outWidth);
+        outHeight = Math.round(outHeight);
+        imgDrawWidth = Math.round(imgDrawWidth);
+        imgDrawHeight = Math.round(imgDrawHeight);
+
+        canvas.width = outWidth;
+        canvas.height = outHeight;
+        const imgX = (outWidth - imgDrawWidth) / 2;
+        const imgY = (outHeight - imgDrawHeight) / 2;
+
+        // 背景の描画
+        const style = bgStyle.value;
+        if (style === 'black') {
+            ctx.fillStyle = '#111'; ctx.fillRect(0, 0, outWidth, outHeight);
+        } else if (style === 'white') {
+            ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, outWidth, outHeight);
+        } else if (style === 'dominant') {
+            ctx.fillStyle = getAverageColor(currentImg); ctx.fillRect(0, 0, outWidth, outHeight);
+        } else if (style === 'blur') {
+            ctx.filter = 'blur(60px)';
+            const scale = Math.max(outWidth / currentImg.width, outHeight / currentImg.height);
+            const w = currentImg.width * scale;
+            const h = currentImg.height * scale;
+            ctx.drawImage(currentImg, (outWidth-w)/2, (outHeight-h)/2, w, h);
+            ctx.filter = 'none';
+            ctx.fillStyle = 'rgba(0,0,0,0.1)';
+            ctx.fillRect(0, 0, outWidth, outHeight);
+        }
+
+        // 写真にドロップシャドウをつける
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
+        ctx.shadowBlur = 20;
+        ctx.shadowOffsetY = 10;
+
+        // 写真の描画
+        ctx.drawImage(currentImg, imgX, imgY, imgDrawWidth, imgDrawHeight);
+
+        // シャドウのリセット
+        ctx.shadowColor = 'transparent';
+
+        // クレジットの描画
+        const cStyle = creditStyle.value;
+        if (cStyle !== 'none') {
+            let text = "";
+            if (cStyle === 'minimal') {
+                text = `© ${new Date().getFullYear()} ${authorName.value}`;
+            } else if (cStyle === 'exif') {
+                text = `${authorName.value} / ${exifData.value}`;
+            }
+
+            ctx.fillStyle = (style === 'white') ? '#666' : 'rgba(255,255,255,0.7)';
+            
+            // 選択されたフォントを適用
+            const selectedFont = fontFamily.value;
+            ctx.font = `16px ${selectedFont}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            
+            // 下部余白の中央に配置
+            // ※ padが0に近い場合はテキストが被る可能性があるので、最低限のマージンを考慮
+            const bottomSpace = outHeight - (imgY + imgDrawHeight);
+            let textY = imgY + imgDrawHeight + (bottomSpace / 2);
+            
+            // 余白が小さすぎる（テキストが隠れる）場合の調整
+            if (bottomSpace < 30) {
+                textY = outHeight - 15; // 画面下部ギリギリに配置
+            }
+            
+            ctx.fillText(text, outWidth / 2, textY);
+        }
+    }
+
+    // ダウンロード機能
+    downloadBtn.addEventListener('click', () => {
+        if (!currentImg) return alert('画像を選択してください');
+        const link = document.createElement('a');
+        link.download = 'instagram_framed.jpg';
+        link.href = canvas.toDataURL('image/jpeg', 0.9);
+        link.click();
+    });
+</script>
+
+</body>
+</html>
