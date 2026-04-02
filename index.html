@@ -47,7 +47,7 @@
 
 <div class="container">
     <div class="controls">
-        <h2>Settings</h2>
+        <h2>Image Framer</h2>
         <div class="form-group">
             <label>1. 画像を選択 (D&D対応)</label>
             <input type="file" id="imageInput" accept="image/*,.heic,.heif">
@@ -78,8 +78,8 @@
         <div class="form-group">
             <label>5. クレジット表記</label>
             <select id="creditStyle">
-                <option value="minimal">ミニマル (名前のみ)</option>
-                <option value="exif">Exifデザイン (機材情報)</option>
+                <option value="exif">Exif</option>
+                <option value="minimal">ミニマル</option>
                 <option value="none">なし</option>
             </select>
         </div>
@@ -121,8 +121,8 @@
         if (currentImg) renderCanvas();
     });
 
-    // イベントリスナー
-    const inputs = [bgStyle, creditStyle, authorName, exifData, fontFamily];
+    // イベントリスナー (fontFamily は別途非同期処理にするため除外)
+    const inputs = [bgStyle, creditStyle, authorName, exifData];
     inputs.forEach(input => input.addEventListener('change', renderCanvas));
     inputs.forEach(input => input.addEventListener('input', renderCanvas));
 
@@ -131,9 +131,18 @@
         renderCanvas();
     });
 
-    fontFamily.addEventListener('change', (e) => {
+    fontFamily.addEventListener('change', async (e) => {
         // フォント変更時にセレクトボックス自体のフォントも変更する
         e.target.style.fontFamily = e.target.value;
+        const fontValue = e.target.value;
+
+        // フォントのロードを明示的に待ってから描画（システムフォントの場合でも無害）
+        try {
+            await document.fonts.load(`16px ${fontValue}`);
+        } catch (err) {
+            console.error("Font load error:", err);
+        }
+        renderCanvas();
     });
 
     // ファイル処理（HEIF対応）
@@ -144,9 +153,15 @@
         try {
             const exif = await exifr.parse(file);
             if (exif) {
+                console.log(exif)
+                const make = exif.Make || ''
                 const model = exif.Model || '';
                 const lens = exif.LensModel || '';
-                const focalLength = exif.FocalLength ? `${exif.FocalLength}mm` : '';
+
+                // 焦点距離：35mm換算があれば優先、なければ元の焦点距離。小数点第1位で四捨五入して整数表示
+                const focalLengthVal = exif.FocalLengthIn35mmFormat || exif.FocalLength;
+                const focalLength = focalLengthVal ? `${Math.round(focalLengthVal)}mm` : '';
+
                 const fNumber = exif.FNumber ? `f/${exif.FNumber}` : '';
                 
                 let exposureTime = '';
@@ -161,10 +176,19 @@
                 const iso = exif.ISO ? `ISO${exif.ISO}` : '';
 
                 const parts = [];
-                if (model) parts.push(model);
+                if (make && model) {
+                    const makeName = make.trim();
+                    const modelName = model.trim();
+                    if (modelName.toLowerCase().startsWith(makeName.toLowerCase())) {
+                        parts.push(modelName);
+                    } else {
+                        parts.push(`${makeName} ${modelName}`);
+                    }
+                } else if (make || model) {
+                    parts.push(`${make} ${model}`.trim());
+                }
                 if (lens) parts.push(lens);
                 
-                // コンデジなどでレンズ情報がない場合はモデル名のみで構成し、その後に設定を連結
                 const settings = [focalLength, fNumber, exposureTime, iso].filter(Boolean).join(' ');
                 if (settings) parts.push(settings);
 
@@ -226,6 +250,8 @@
         e.preventDefault();
         body.classList.remove('drag-over');
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            // inputタグにファイルをセットして「画像を選択してください」表示を消す
+            imageInput.files = e.dataTransfer.files;
             processFile(e.dataTransfer.files[0]);
         }
     });
@@ -289,12 +315,26 @@
         } else if (style === 'dominant') {
             ctx.fillStyle = getAverageColor(currentImg); ctx.fillRect(0, 0, outWidth, outHeight);
         } else if (style === 'blur') {
-            ctx.filter = 'blur(60px)';
+            // Safari対応: blur(60px)が重い・効かない問題の回避策として、
+            // 1/10サイズの隠しキャンバスに描画して拡大する「擬似ブラー」を併用
             const scale = Math.max(outWidth / currentImg.width, outHeight / currentImg.height);
             const w = currentImg.width * scale;
             const h = currentImg.height * scale;
-            ctx.drawImage(currentImg, (outWidth-w)/2, (outHeight-h)/2, w, h);
+
+            const tempCanvas = document.createElement('canvas');
+            const tempCtx = tempCanvas.getContext('2d');
+            const downScale = 0.1;
+            tempCanvas.width = w * downScale;
+            tempCanvas.height = h * downScale;
+            // 縮小描画
+            tempCtx.drawImage(currentImg, 0, 0, tempCanvas.width, tempCanvas.height);
+
+            // メインキャンバスに拡大描画（これ自体がブラーになる）しつつ、追加で軽いブラーをかける
+            ctx.filter = 'blur(10px)';
+            ctx.imageSmoothingEnabled = true;
+            ctx.drawImage(tempCanvas, (outWidth-w)/2, (outHeight-h)/2, w, h);
             ctx.filter = 'none';
+            // 少し暗くして写真を際立たせる
             ctx.fillStyle = 'rgba(0,0,0,0.1)';
             ctx.fillRect(0, 0, outWidth, outHeight);
         }
@@ -317,7 +357,7 @@
             if (cStyle === 'minimal') {
                 text = `© ${new Date().getFullYear()} ${authorName.value}`;
             } else if (cStyle === 'exif') {
-                text = `${authorName.value} / ${exifData.value}`;
+                text = exifData.value ? `${authorName.value} / ${exifData.value}` : authorName.value;
             }
 
             ctx.fillStyle = (style === 'white') ? '#666' : 'rgba(255,255,255,0.7)';
@@ -342,7 +382,7 @@
         }
     }
 
-    // ダウンロード機能
+    // ダウンロード
     downloadBtn.addEventListener('click', () => {
         if (!currentImg) return alert('画像を選択してください');
         const link = document.createElement('a');
