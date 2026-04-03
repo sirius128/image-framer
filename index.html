@@ -89,6 +89,14 @@
         </div>
         <div class="form-group" id="exifGroup">
             <label>Exif情報 (カメラ / レンズ / 設定)</label>
+            <div class="exif-toggles" style="display: flex; gap: 10px; margin-bottom: 10px; font-size: 0.85em; flex-wrap: wrap; color: #ccc;">
+                <label style="display: flex; align-items: center; gap: 4px; margin: 0;"><input type="checkbox" id="toggleModel" checked> 機種</label>
+                <label style="display: flex; align-items: center; gap: 4px; margin: 0;"><input type="checkbox" id="toggleLens" checked> レンズ</label>
+                <label style="display: flex; align-items: center; gap: 4px; margin: 0;"><input type="checkbox" id="toggleFocalLength" checked> 焦点距離</label>
+                <label style="display: flex; align-items: center; gap: 4px; margin: 0;"><input type="checkbox" id="toggleFNumber" checked> F値</label>
+                <label style="display: flex; align-items: center; gap: 4px; margin: 0;"><input type="checkbox" id="toggleExposureTime" checked> SS</label>
+                <label style="display: flex; align-items: center; gap: 4px; margin: 0;"><input type="checkbox" id="toggleIso" checked> ISO</label>
+            </div>
             <input type="text" id="exifData" value="" placeholder="画像を選択すると自動入力されます">
         </div>
         <button id="downloadBtn">画像を保存 (JPEG)</button>
@@ -106,6 +114,7 @@
     const creditStyle = document.getElementById('creditStyle');
     const authorName = document.getElementById('authorName');
     const exifData = document.getElementById('exifData');
+    const exifGroup = document.getElementById('exifGroup');
     const padSlider = document.getElementById('padSlider');
     const padValueDisplay = document.getElementById('padValueDisplay');
     const fontFamily = document.getElementById('fontFamily');
@@ -114,17 +123,54 @@
     const downloadBtn = document.getElementById('downloadBtn');
     const loadingOverlay = document.getElementById('loadingOverlay');
 
+    // Exif Toggles
+    const toggleModel = document.getElementById('toggleModel');
+    const toggleLens = document.getElementById('toggleLens');
+    const toggleFocalLength = document.getElementById('toggleFocalLength');
+    const toggleFNumber = document.getElementById('toggleFNumber');
+    const toggleExposureTime = document.getElementById('toggleExposureTime');
+    const toggleIso = document.getElementById('toggleIso');
+
     let currentImg = null;
+    let currentParsedExif = { model: '', lens: '', focalLength: '', fNumber: '', exposureTime: '', iso: '' };
+
+    function updateExifText() {
+        const parts = [];
+        if (toggleModel.checked && currentParsedExif.model) parts.push(currentParsedExif.model);
+        if (toggleLens.checked && currentParsedExif.lens) parts.push(currentParsedExif.lens);
+        
+        const settings = [];
+        if (toggleFocalLength.checked && currentParsedExif.focalLength) settings.push(currentParsedExif.focalLength);
+        if (toggleFNumber.checked && currentParsedExif.fNumber) settings.push(currentParsedExif.fNumber);
+        if (toggleExposureTime.checked && currentParsedExif.exposureTime) settings.push(currentParsedExif.exposureTime);
+        if (toggleIso.checked && currentParsedExif.iso) settings.push(currentParsedExif.iso);
+        
+        const settingsStr = settings.join(' ');
+        if (settingsStr) parts.push(settingsStr);
+
+        exifData.value = parts.join(' / ');
+    }
 
     // Webフォントが読み込まれたら再描画する
     document.fonts.ready.then(() => {
         if (currentImg) renderCanvas();
     });
 
-    // イベントリスナー (fontFamily は別途非同期処理にするため除外)
     const inputs = [bgStyle, creditStyle, authorName, exifData];
     inputs.forEach(input => input.addEventListener('change', renderCanvas));
     inputs.forEach(input => input.addEventListener('input', renderCanvas));
+
+    function updateExifGroupVisibility() {
+        exifGroup.style.display = creditStyle.value === 'exif' ? 'block' : 'none';
+    }
+    creditStyle.addEventListener('change', updateExifGroupVisibility);
+    updateExifGroupVisibility(); // 初期化
+
+    const exifToggles = [toggleModel, toggleLens, toggleFocalLength, toggleFNumber, toggleExposureTime, toggleIso];
+    exifToggles.forEach(t => t.addEventListener('change', () => {
+        updateExifText();
+        renderCanvas();
+    }));
 
     padSlider.addEventListener('input', (e) => {
         padValueDisplay.textContent = `${e.target.value}%`;
@@ -136,7 +182,7 @@
         e.target.style.fontFamily = e.target.value;
         const fontValue = e.target.value;
 
-        // フォントのロードを明示的に待ってから描画（システムフォントの場合でも無害）
+        // フォントのロードを明示的に待ってから描画
         try {
             await document.fonts.load(`16px ${fontValue}`);
         } catch (err) {
@@ -175,30 +221,35 @@
                 
                 const iso = exif.ISO ? `ISO${exif.ISO}` : '';
 
-                const parts = [];
+                let finalModel = '';
                 if (make && model) {
                     const makeName = make.trim();
                     const modelName = model.trim();
                     if (modelName.toLowerCase().startsWith(makeName.toLowerCase())) {
-                        parts.push(modelName);
+                        finalModel = modelName;
                     } else {
-                        parts.push(`${makeName} ${modelName}`);
+                        finalModel = `${makeName} ${modelName}`;
                     }
                 } else if (make || model) {
-                    parts.push(`${make} ${model}`.trim());
+                    finalModel = `${make} ${model}`.trim();
                 }
-                if (lens) parts.push(lens);
-                
-                const settings = [focalLength, fNumber, exposureTime, iso].filter(Boolean).join(' ');
-                if (settings) parts.push(settings);
 
-                exifData.value = parts.join(' / ');
+                currentParsedExif.model = finalModel;
+                currentParsedExif.lens = lens;
+                currentParsedExif.focalLength = focalLength;
+                currentParsedExif.fNumber = fNumber;
+                currentParsedExif.exposureTime = exposureTime;
+                currentParsedExif.iso = iso;
+
+                updateExifText();
             } else {
-                exifData.value = ''; // Exifがない場合
+                currentParsedExif = { model: '', lens: '', focalLength: '', fNumber: '', exposureTime: '', iso: '' };
+                updateExifText(); // Exifがない場合
             }
         } catch (err) {
             console.error("Exif extraction error:", err);
-            exifData.value = '';
+            currentParsedExif = { model: '', lens: '', focalLength: '', fNumber: '', exposureTime: '', iso: '' };
+            updateExifText();
         }
 
         // 拡張子またはMIMEタイプでHEIF/HEICを判定
@@ -250,7 +301,6 @@
         e.preventDefault();
         body.classList.remove('drag-over');
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-            // inputタグにファイルをセットして「画像を選択してください」表示を消す
             imageInput.files = e.dataTransfer.files;
             processFile(e.dataTransfer.files[0]);
         }
